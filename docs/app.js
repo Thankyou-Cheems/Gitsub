@@ -1,4 +1,5 @@
-import {selection, command, plan, download} from "./selection.js";
+import {direct, publicListing} from "./listing.js";
+import {selection, command, plan, download, IndexUnavailable} from "./selection.js";
 import {zip} from "./zip.js";
 
 if (location.protocol === "http:" && location.hostname === "gitsub.ruikang.wang") {
@@ -42,6 +43,9 @@ function reset() {
   stop();
   current = undefined;
   $("preview").hidden = true;
+  $("backup").hidden = true;
+  $("provenance").textContent = "";
+  $("go").textContent = /\/blob\//.test($("source").value) ? "Download file" : "Preview files";
   $("files").replaceChildren();
   message("");
   refreshCommand();
@@ -63,8 +67,11 @@ async function task(work) {
   } catch (e) {
     if (job === controller) {
       controller.abort();
-      message(e instanceof TypeError ? "Could not reach GitHub. Check your connection or use the local command." : e.message, true);
-      if (!$("copy").disabled) $("local").open = true;
+      message(e instanceof TypeError ? "Could not reach the file source. Check your connection or try later." : e.message, true);
+      if (e instanceof IndexUnavailable) {
+        $("backup").hidden = false;
+        $("backupRepo").textContent = selected().slug;
+      }
     }
   } finally {
     clearTimeout(timer);
@@ -77,14 +84,17 @@ async function task(work) {
 
 function render(snapshot) {
   const {files, bytes, slug, sha} = snapshot;
-  $("stats").textContent = files.length + (files.length === 1 ? " file, " : " files, ") + size(bytes);
-  $("revision").textContent = slug + " @ " + sha.slice(0, 9);
-  $("revision").href = "https://github.com/" + slug + "/commit/" + sha;
+  $("stats").textContent = files.length + (files.length === 1 ? " file" : " files") + (bytes == null ? "" : ", " + size(bytes));
+  $("provenance").textContent = sha ? "Verified against the selected commit on download."
+    : snapshot.source === "jsDelivr" ? "Cached listing from jsDelivr. Check the paths before downloading. Files come from GitHub and may have changed."
+    : "Direct from GitHub. No directory lookup or object ID check.";
+  $("revision").textContent = slug + " @ " + (sha ? sha.slice(0, 9) : snapshot.ref);
+  $("revision").href = "https://github.com/" + slug + (sha ? "/commit/" + sha : "");
   $("files").replaceChildren(...files.map(file => {
     const li = document.createElement("li");
     li.textContent = file.path;
     const count = document.createElement("span");
-    count.textContent = size(file.size);
+    count.textContent = file.size == null ? "" : size(file.size);
     li.append(count);
     return li;
   }));
@@ -92,34 +102,45 @@ function render(snapshot) {
   $("preview").hidden = false;
 }
 
-$("tool").addEventListener("submit", event => {
-  event.preventDefault();
+function preview(source) {
   reset();
   task(async signal => {
-    $("source").value = $("source").value.trim();
-    if (!/\/(tree|blob)\//.test($("source").value)) $("options").open = true;
     const s = selected();
-    message("Reading the file list from GitHub…");
-    const result = await plan(s, signal);
+    let result;
+    if (s.kind === "blob" || source === "files") {
+      result = direct(s);
+    } else {
+      message(source === "backup" ? "Reading public directories from jsDelivr…" : "Reading the file list from GitHub…");
+      result = await (source === "backup" ? publicListing : plan)(s, signal);
+    }
     signal.throwIfAborted();
     result.single = result.files.length === 1 && result.files[0].path === s.paths[0] && s.paths.length === 1;
     current = result;
     render(result);
     message("");
+    if (result.source === "raw") await save(result, signal);
   });
-});
+}
 
-$("save").addEventListener("click", () => task(async signal => {
-  const snapshot = current;
+$("tool").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!/\/(tree|blob)\//.test($("source").value)) $("options").open = true;
+  preview("github");
+});
+$("tryBackup").addEventListener("click", () => preview("backup"));
+$("onlyFiles").addEventListener("click", () => preview("files"));
+$("save").addEventListener("click", () => task(signal => save(current, signal)));
+
+async function save(snapshot, signal) {
   if (!snapshot) return;
-  const progress = done => message("Verified " + done + " of " + snapshot.files.length + " files");
+  const progress = done => message((snapshot.sha ? "Verified " : "Fetched ") + done + " of " + snapshot.files.length + " files");
   progress(0);
   const files = await download(snapshot, signal, progress);
   signal.throwIfAborted();
   message("Preparing download…");
   const blob = snapshot.single ? new Blob([files[0].data], {type:"application/octet-stream"}) : await zip(files, signal);
   signal.throwIfAborted();
-  const name = snapshot.single ? files[0].path.split("/").pop() : snapshot.slug.split("/")[1] + "-" + snapshot.sha.slice(0, 9) + ".zip";
+  const name = snapshot.single ? files[0].path.split("/").pop() : snapshot.slug.split("/")[1] + (snapshot.sha ? "-" + snapshot.sha.slice(0, 9) : "-files") + ".zip";
   const a = document.createElement("a");
   const url = URL.createObjectURL(blob);
   a.href = url;
@@ -129,7 +150,7 @@ $("save").addEventListener("click", () => task(async signal => {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   message("Sent " + name + " to your browser.");
-}));
+}
 
 $("cancel").addEventListener("click", () => { stop(); message("Cancelled."); });
 for (const id of ["source", "paths", "ref"]) $(id).addEventListener("input", reset);

@@ -60,9 +60,25 @@ export const limits = {files: 500, bytes: 64 * 1024 * 1024};
 const encodePath = p => p.split("/").map(encodeURIComponent).join("/");
 const limitError = "This selection exceeds 500 files or 64 MiB. Use the local command or choose a smaller folder.";
 
+export function archiveName(path, names) {
+  clean(path);
+  const key = path.normalize("NFC").toLowerCase();
+  if (names.has(key) || /[<>"|?*]/.test(path) || /(^|\/)(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|\/|$)/i.test(path)) {
+    error("Cannot safely extract " + path + " on all systems. Use Git on a compatible filesystem.");
+  }
+  return key;
+}
+
+export class IndexUnavailable extends Error {}
+
 async function request(url, signal) {
   const r = await fetch(url, {signal, credentials:"omit", referrerPolicy:"no-referrer"});
-  if (r.status === 403 || r.status === 429) error("GitHub blocked this request or hit its rate limit. Try later or use the local command.");
+  if (r.status === 403 || r.status === 429) {
+    if (url.startsWith("https://api.github.com/")) {
+      throw new IndexUnavailable("GitHub's API is unavailable or rate limited.");
+    }
+    error("GitHub refused this file download. Try again later.");
+  }
   if (r.status === 404 || r.status === 409 || r.status === 422) error("Repository or ref unavailable. For private repos use the local command. For a branch with slashes, enter its full name.");
   if (!r.ok) error("GitHub returned HTTP " + r.status + ". Try again or use the local command.");
   return r;
@@ -70,7 +86,13 @@ async function request(url, signal) {
 
 export async function plan(s, signal) {
   const api = "https://api.github.com/repos/" + s.slug;
-  const json = async path => (await request(api + path, signal)).json();
+  const json = async path => {
+    try { return await (await request(api + path, signal)).json(); }
+    catch (e) {
+      if (e instanceof TypeError) throw new IndexUnavailable("Cannot reach the GitHub API.");
+      throw e;
+    }
+  };
   const [commit] = await json("/commits?per_page=1" + (s.ref ? "&sha=" + encodeURIComponent(s.ref) : ""));
   if (!commit || !/^[a-f0-9]{40}$/.test(commit.sha)) error("No commit found.");
   const cache = new Map();
@@ -78,7 +100,7 @@ export async function plan(s, signal) {
     const path = "/git/trees/" + id + (recursive ? "?recursive=1" : "");
     if (!cache.has(path)) cache.set(path, json(path));
     const data = await cache.get(path);
-    if (data.truncated) error("GitHub truncated this folder. Use the local command for a complete copy.");
+    if (data.truncated) throw new IndexUnavailable("GitHub truncated the file list.");
     return data.tree;
   }
 
@@ -88,11 +110,7 @@ export async function plan(s, signal) {
   function add(entry, path) {
     if (files.has(path)) return;
     if (!["100644","100755"].includes(entry.mode)) error("Link or submodule at " + path + ". Use a Git clone.");
-    clean(path);
-    const key = path.normalize("NFC").toLowerCase();
-    if (names.has(key) || /[<>"|?*]/.test(path) || /(^|\/)(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|\/|$)/i.test(path)) {
-      error("Cannot safely extract " + path + " on all systems. Use Git on a compatible filesystem.");
-    }
+    const key = archiveName(path, names);
     if (!Number.isSafeInteger(entry.size) || entry.size < 0) error("Unknown file size. Use the local command.");
     names.add(key);
     bytes += entry.size;
@@ -118,26 +136,30 @@ export async function plan(s, signal) {
   return {slug:s.slug, sha:commit.sha, files:[...files.values()], bytes};
 }
 
-async function readFile(snapshot, file, signal) {
-  const url = "https://raw.githubusercontent.com/" + snapshot.slug + "/" + snapshot.sha + "/" + encodePath(file.path);
+async function readFile(snapshot, file, signal, budget) {
+  const url = "https://raw.githubusercontent.com/" + snapshot.slug + "/" + encodePath(snapshot.sha || snapshot.ref) + "/" + encodePath(file.path);
   const response = await request(url, signal);
   const reader = response.body.getReader();
-  const data = new Uint8Array(file.size);
+  const chunks = [];
   let offset = 0;
   for (;;) {
     const {done, value} = await reader.read();
     if (done) break;
-    if (offset + value.length > file.size) {
+    budget.left -= value.length;
+    if (budget.left < 0 || (file.size != null && offset + value.length > file.size)) {
       await reader.cancel();
+      if (budget.left < 0) error(limitError);
       error("File size changed or LFS content returned for " + file.path + ". Use Git.");
     }
-    data.set(value, offset);
+    chunks.push(value);
     offset += value.length;
   }
-  if (offset !== file.size) error("Incomplete download: " + file.path);
-  if (file.size < 1024 && new TextDecoder().decode(data).startsWith("version https://git-lfs.github.com/spec/")) {
+  if (file.size != null && offset !== file.size) error("Incomplete download: " + file.path);
+  const data = new Uint8Array(await new Blob(chunks).arrayBuffer());
+  if (offset < 1024 && new TextDecoder().decode(data).startsWith("version https://git-lfs.github.com/spec/")) {
     error("Git LFS pointer found. Use a Git clone with LFS installed.");
   }
+  if (snapshot.source === "raw" || snapshot.source === "jsDelivr") return data;
   if (!globalThis.crypto?.subtle) error("Open Gitsub over HTTPS to verify files.");
   const blob = new Blob(["blob " + data.length + "\0", data]);
   const hash = await crypto.subtle.digest("SHA-1", await blob.arrayBuffer());
@@ -148,12 +170,13 @@ async function readFile(snapshot, file, signal) {
 
 export async function download(snapshot, signal, progress) {
   const result = [];
+  const budget = {left: limits.bytes};
   let next = 0, done = 0;
   async function worker() {
     while (next < snapshot.files.length) {
       const index = next++;
       const file = snapshot.files[index];
-      const data = await readFile(snapshot, file, signal);
+      const data = await readFile(snapshot, file, signal, budget);
       result[index] = {...file, data};
       progress(++done);
     }

@@ -20,7 +20,7 @@
   <main>
     <section class="intro">
       <div><h1>Just the folder<span>.</span></h1>
-        <p>Download files from GitHub without cloning the whole repository.</p>
+        <p>Paste a GitHub link to save a file or download a folder as a ZIP.</p>
       </div>
       <svg viewBox="0 0 236 140" class="art" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round">
         <defs><pattern id="dots" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="#928f80" stroke="none"/></pattern></defs>
@@ -58,15 +58,22 @@
             <small>For branches with slashes, enter the full branch name.</small>
           </label>
         </div>
+        <button type="button" id="onlyFiles">All paths are files? Download directly</button>
       </details>
       <div class="notice"><span id="status" role="status" aria-live="polite"></span><button id="cancel" type="button" hidden>Cancel</button></div>
+      <section id="backup" hidden>
+        <strong>Continue in your browser</strong>
+        <p>For public repositories only. This sends <b id="backupRepo"></b>, the ref and folder paths to jsDelivr for a cached listing. Files still come from GitHub.</p>
+        <button type="button" id="tryBackup" class="primary">List folders with jsDelivr</button>
+      </section>
       <section id="preview" hidden>
         <div class="bar"><div><strong id="stats"></strong><a id="revision" target="_blank" rel="noreferrer"></a></div>
           <button class="primary" id="save" type="button">Download ZIP</button></div>
+        <p id="provenance"></p>
         <ul id="files" aria-label="Files included"></ul>
       </section>
     </form>
-    <p class="note">Public repositories only. Up to 500 files or 64 MiB. Your browser fetches files directly from GitHub.</p>
+    <p class="note">Public repositories only. Up to 500 files and 64 MiB. Your browser fetches files directly from GitHub.</p>
     <details class="local" id="local">
       <summary>Use the command line <span>Large or private repositories</span></summary>
       <div class="grid">

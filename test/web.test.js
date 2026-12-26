@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {selection, command, plan, download} from "../docs/selection.js";
+import {direct, parseListing, publicListing} from "../docs/listing.js";
+import {selection, command, plan, download, limits, IndexUnavailable} from "../docs/selection.js";
 import {zip} from "../docs/zip.js";
 import {createHash} from "node:crypto";
 
@@ -78,4 +79,81 @@ test("content mismatch prevents saving",async t=>{
   mock(t,{},"Example\n");
   const spec=await plan(selection(base+"/blob/dev/file%20name"));
   await assert.rejects(download(spec,t.signal,()=>{}),/mismatch/);
+});
+
+function listing(...paths) {
+  return "<table><tbody>" + paths.map(path =>
+    '<tr><td><a rel="nofollow" href="' + path + '">entry</a></td></tr>'
+  ).join("") + "</tbody></table>";
+}
+
+test("a blob URL or a file list goes only to GitHub raw", async t => {
+  const urls = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    urls.push(url);
+    assert.equal(opts.credentials,"omit");
+    return new Response(body);
+  });
+  const one = direct(selection(base + "/blob/dev/a%20b#L2"));
+  const many = direct(selection("o/r", "file.md\npkg/x"));
+  const results = await download(one, t.signal, () => {});
+  assert.equal(new TextDecoder().decode(results[0].data), body);
+  await download(many, t.signal, () => {});
+  assert.deepEqual(urls, ["dev/a%20b","HEAD/file.md","HEAD/pkg/x"].map(p =>
+    "https://raw.githubusercontent.com/o/r/" + p));
+});
+
+test("rate limit stops at GitHub until the separate directory action", async t => {
+  const calls = [];
+  const prefix = "/gh/o/r@dev/";
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    calls.push(url);
+    const {hostname, pathname} = new URL(url);
+    if (hostname === "api.github.com") return new Response("",{status:429});
+    if (hostname === "raw.githubusercontent.com") return new Response(body);
+    assert.equal(hostname,"cdn.jsdelivr.net");
+    assert.equal(opts.credentials,"omit");
+    assert.equal(opts.referrerPolicy,"no-referrer");
+    const contents = {
+      "": ["src/","file.md","src-old/"],
+      "src/": ["src/a%20b","src/nested/"],
+      "src/nested/": ["src/nested/readme"],
+    }[pathname.slice(prefix.length)];
+    return new Response(listing(...contents.map(x => prefix+x)), {headers:{"content-type":"text/html"}});
+  });
+  const s = selection("o/r","src\nfile.md\nsrc/a b","dev");
+  await assert.rejects(plan(s,t.signal),IndexUnavailable);
+  assert.equal(calls.length,1);
+  const manifest = await publicListing(s,t.signal);
+  assert.equal(calls.length,4);
+  assert.deepEqual(manifest.files.map(f => f.path).sort(),["file.md","src/a b","src/nested/readme"]);
+  const files = await download(manifest,t.signal,()=>{});
+  assert.equal(files.length,3);
+  assert.ok(calls.slice(4).every(url=>url.startsWith("https://raw.githubusercontent.com/o/r/dev/")));
+});
+
+test("rejects changed markup, duplicate, external and escaped directory links", () => {
+  const prefix = "/gh/o/r@main/src/";
+  for (const child of ["../etc","%2e%2e","%2fhidden","foo/bar","a%5Cb"]) {
+    assert.throws(()=>parseListing(listing(prefix+child), prefix));
+  }
+  for (const html of ["<b>404</b>",listing("https://other.example/x"),listing(prefix+"a",prefix+"a"),listing(prefix+"a").replace('href','x')]) {
+    assert.throws(()=>parseListing(html,prefix));
+  }
+  assert.throws(()=>direct(selection("o/r","README\nReadme")));
+});
+
+test("unknown sizes still share the byte limit", async t => {
+  const before = limits.bytes;
+  t.after(()=>{limits.bytes=before;});
+  limits.bytes = 10;
+  t.mock.method(globalThis,"fetch",async()=>new Response(body));
+  await assert.rejects(download(direct(selection("o/r","a\nb")),t.signal,()=>{}),/64 MiB/);
+});
+
+test("an interrupted response or unavailable file rejects the selection",async t=>{
+  const spec = direct(selection("o/r","a\nb"));
+  t.mock.method(globalThis,"fetch", async url => url.endsWith("/a") ? new Response(body) :
+    new Response(new ReadableStream({start(c){c.error(new Error("interrupted"));}})));
+  await assert.rejects(download(spec,t.signal,()=>{}),/interrupted/);
 });
