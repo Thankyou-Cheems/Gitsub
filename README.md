@@ -1,10 +1,16 @@
 # Gitsub
 
-[Open Gitsub](https://gitsub.ruikang.wang/) to download a file or a folder from a public GitHub repository. Paste a GitHub link, preview the paths and sizes, then save the file or ZIP. No account or installation is needed.
+[Open Gitsub](https://gitsub.ruikang.wang/) to download public GitHub files without installing anything. No account or API token is required.
 
-For multiple selections, enter `owner/repository`, open **Paths and branch**, and enter one repository-relative path per line. A ZIP keeps those paths. A single file downloads under its original name.
+- **One file.** Paste a GitHub file link and choose **Download file**. The browser requests the file directly from GitHub's raw host.
+- **Several known files.** Enter `owner/repository`, open **Paths and branch**, list each file on a separate line and use **All paths are files? Download directly**. These two modes use no GitHub REST requests.
+- **Folders or mixed paths.** Paste a folder link, or enter the repository and list paths. Choose **Preview files**, check the selection and download the ZIP. GitHub's API resolves the selection to one commit. Gitsub checks each file against its Git object ID before saving.
 
-The preview resolves one commit. Downloads use that commit even when the branch moves. The browser checks each file against its Git blob ID before saving. Requests go directly to GitHub. Gitsub has no token field, server-side proxy or third-party scripts.
+When the [GitHub API is rate limited](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), choose **List folders with jsDelivr** to stay in the browser. Only this action sends the public repository, ref and directory paths to [jsDelivr](https://github.com/jsdelivr/jsdelivr). It supplies names from cached directory listings, never executable code. All file contents still come from GitHub.
+
+Direct file downloads and fallback listings lack Git object ID checks. A branch can move and a cached listing can omit recent changes. Use a full commit ID for a stable revision. The fallback treats entries as regular files and cannot preserve executable bits or resolve submodules. It supports up to 64 directory pages. For refs containing slashes, use a commit ID with the repository and paths. Always check that the preview includes the files you need.
+
+A ZIP keeps repository-relative paths. A single file downloads under its original name. Partial downloads never produce a ZIP.
 
 ## Command line
 
@@ -38,8 +44,8 @@ Both commands accept a GitHub HTTPS URL, an SSH repository URL or `owner/reposit
 
 - For a branch containing slashes, specify it explicitly, e.g. `gitsub get -b feature/new owner/repo src`. An unescaped slash in a GitHub link is otherwise treated as the start of the path.
 - Full 40-character commit IDs require [Git 2.49 or newer](https://git-scm.com/docs/git-clone/2.49.0) in the CLI. A checkout at a tag or commit has a detached HEAD.
-- Browser previews support up to 64 requested paths, 500 files and 64 MiB total. Truncated GitHub trees, API limits and unavailable files stop the download. The loaded page can still generate a local command without network access.
-- Use `clone` for symbolic links, Git LFS and submodules. Exact exports reject these entries. For LFS content, install Git LFS before cloning. Use an appropriate filesystem for names that differ only by case.
+- Browser previews support up to 64 requested paths, 500 files and 64 MiB total. The fallback may be unavailable for very large repositories or uncached revisions. The loaded page can still generate a local command without network access.
+- Use `clone` for symbolic links, Git LFS and submodules. The CLI export and GitHub tree preview reject these entries. For LFS content, install Git LFS before cloning. Use an appropriate filesystem for names that differ only by case.
 
 ## Development
 

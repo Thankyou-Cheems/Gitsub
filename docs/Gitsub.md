@@ -4,15 +4,23 @@
 
 ## 临时取用公开文件
 
-在[网页](https://gitsub.ruikang.wang/)粘贴文件或目录链接。多个路径用同一仓库和同一版本，每行写一个。先看路径、总大小和提交号，再下载。单个文件保存原名，目录和多路径保留仓内层级，重叠选择只下载一次。
+在[网页](https://gitsub.ruikang.wang/)粘贴文件或目录链接。多个路径用同一仓库和同一版本，每行写一个。默认的目录预览会列出路径、总大小和提交号。单个文件保存原名，目录和多路径保留仓内层级，重叠选择只下载一次。
 
-网页通过[提交列表](https://docs.github.com/en/rest/commits/commits#list-commits)把分支或标签解析到固定提交。沿路径逐层查询 Git 树，只对选中目录递归，避免为了一个小目录枚举整个仓库。复用相同的树请求。若 [Trees API](https://docs.github.com/en/rest/git/trees#get-a-tree) 标记结果不完整，立即停止。
+默认目录预览通过[提交列表](https://docs.github.com/en/rest/commits/commits#list-commits)把分支或标签解析到固定提交。沿路径逐层查询 Git 树，只对选中目录递归，避免为了一个小目录枚举整个仓库。复用相同的树请求。若 [Trees API](https://docs.github.com/en/rest/git/trees#get-a-tree) 标记结果不完整，立即停止。
 
 确认下载后，从 raw.githubusercontent.com 并发读取最多四个文件。按 Git 对象格式核对长度和对象 ID。全部通过后在浏览器里生成 ZIP。压缩不可用时使用 ZIP 的存储模式。文件只在内存中组装，因此限制总量和文件数。取消、超时或其中一个请求失败都不交付残包。
 
+## 不用匿名 API 的路径
+
+单文件链接和明确列出的多个文件直接从 raw.githubusercontent.com 获取，省去目录查询。未指定版本时用 HEAD。下载时累计实际字节数，超出上限或任意文件失败就停止。
+
+目录预览遇到匿名 API 限流、目录清单截断或网络不可用时，可点 List folders with jsDelivr。仅在点击后，公开仓库名、版本和有关目录才会发送给 jsDelivr。只解析目录列表中指向直接子项的链接，拒绝越界和不识别的行。不会加载第三方页面或运行其中的代码。文件正文仍从 GitHub 获取。
+
+备用清单可能过期，部分仓库不在 CDN 的服务范围内。最多读取 64 个目录页。直接下载和备用模式没有 Git 对象 ID 可供核对，文件按普通文件处理。要避免分支移动，使用完整提交号。要保留执行权限或确认文件类型，使用默认 GitHub 树预览或本地 Git。
+
 ## 本地取用或继续开发
 
-浏览器遇到匿名 API 限流，或文件来自私有仓库时，用页面里的命令。生成命令无需访问 API。凭据由本机 Git 管理。
+私有仓库、超出网页上限或需要严格校验的版本，用页面里的命令。生成命令无需访问 API。凭据由本机 Git 管理。
 
 - `get` 在输出位置旁创建临时目录，先取浅层提交和树。逐项检查路径，按对象 ID 批量获取缺少的内容，用 `git cat-file --batch` 导出原始字节。避免 Git 工作区换行转换。全部成功后才将结果移到指定位置。
 - `clone` 用 [cone 模式](https://git-scm.com/docs/git-sparse-checkout)保留可编辑工作区。根目录和祖先目录里的文件也会出现。单文件链接应使用 `get`。要处理符号链接、子模块或 LFS 时，在工作区执行相应的 Git 操作。
@@ -25,4 +33,4 @@
 
 1. 网页使用 Multiple paths，预览 `README.md` 和 `pkg/gitsub`，记录提交号，下载 ZIP。
 2. 执行 `gitsub get -b <提交号> -o sample Thankyou-Cheems/Gitsub README.md pkg/gitsub`。递归比较 ZIP 文件名和字节，确认没有其他路径和 Git 元数据。
-3. 在 `clone` 结果中确认上游、分支和所选目录。已有路径、错误路径和 API 截断都应明确失败。
+3. 在 `clone` 结果中确认上游、分支和所选目录。已有路径和错误路径都应明确失败。模拟 429 后检查只有点击备用按钮才请求 CDN，核对下级目录、重叠路径和超限中断。
