@@ -1,117 +1,83 @@
 <!doctype html>
 <html lang="en">
-
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Gitsub - Smart Partial Cloner</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
-    rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Download a GitHub folder as a ZIP, save one file, or create a sparse working copy.">
+  <meta name="referrer" content="no-referrer">
+  <title>Gitsub | Download a GitHub folder</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
 </head>
-
 <body>
-  <div class="background-glob"></div>
-  <div class="overlay"></div>
-
-  <header class="navbar">
-    <div class="logo">Gitsub</div>
-    <a href="https://github.com" target="_blank" class="nav-link">GitHub</a>
+  <header>
+    <a class="brand" href="./"><img src="./mark.svg" width="32" height="32" alt="">Gitsub</a>
+    <nav><a href="https://github.com/Thankyou-Cheems/Gitsub#command-line">CLI guide</a>
+      <a href="https://github.com/Thankyou-Cheems/Gitsub">Source <span aria-hidden="true">↗</span></a>
+    </nav>
   </header>
-
-  <main class="main-content">
-    <div class="hero">
-      <h1 class="hero-title">
-        Clone only <br />
-        <span class="text-gradient">what you need.</span>
-      </h1>
-      <p class="hero-desc">
-        The smart partial cloning tool for large repositories. Paste a URL, get the command.
-      </p>
-    </div>
-
-    <div class="app-container glass-panel">
-      <div class="tabs">
-        <button class="tab-btn is-active" data-mode="url">GitHub URL</button>
-        <button class="tab-btn" data-mode="repo">Manual Input</button>
+  <main>
+    <section class="intro">
+      <div><h1>Just the folder<span>.</span></h1>
+        <p>Download files from GitHub without cloning the whole repository.</p>
       </div>
-
-      <div class="panel panel-url is-active">
-        <div class="input-group">
-          <label for="urlInput">Directory or Blob URL</label>
-          <input id="urlInput" type="text" placeholder="https://github.com/owner/repo/tree/main/src/utils"
-            autocomplete="off" />
-        </div>
-        <div class="input-group">
-          <label for="outputInput">Output Directory (Optional)</label>
-          <input id="outputInput" type="text" placeholder="e.g. utils-lib" autocomplete="off" />
-        </div>
+      <svg viewBox="0 0 236 140" class="art" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round">
+        <defs><pattern id="dots" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="#928f80" stroke="none"/></pattern></defs>
+        <path d="M0 0H236V140H0Z" fill="url(#dots)" stroke="none"/>
+        <g transform="translate(16 3)">
+          <path d="m23 91 113-21 62 35-113 23z" fill="#262822"/>
+          <path d="M23 28 69 19 87 29 143 19 171 84 53 106Z" fill="#f47a40"/>
+          <path d="M46 44 152 23 179 90 73 112Z" fill="#fffdf7"/>
+          <path d="M59 50 164 30 185 96 82 116Z" fill="#f6f5ed"/>
+          <path d="M77 55 127 46M80 61 111 55" stroke-width="1.4"/>
+          <path d="m53 106 18-38 116-21-17 39z" fill="#ffad6a"/>
+          <path d="m53 106 117-20 18 10-116 22z" fill="#fe8a4a"/>
+          <path d="m72 118 116-22 10-36L83 82Z" fill="#ff8541"/>
+          <path d="m53 106 18-38 12 14-11 36z" fill="#ea632b"/>
+          <path d="m95 94 25-5" stroke-width="4"/>
+          <g transform="translate(164 30)"><circle r="23" fill="#fbfaf4"/><path d="M0-12V9M-9 1 0 10 9 1" stroke-width="3"/></g>
+        </g>
+      </svg>
+    </section>
+    <form id="tool">
+      <label for="source">GitHub link</label>
+      <div class="entry">
+        <input id="source" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://github.com/owner/repo/tree/main/folder" required>
+        <button id="go" type="submit">Preview files</button>
       </div>
-
-      <div class="panel panel-repo">
-        <div class="input-group">
-          <label for="repoInput">Repository URL</label>
-          <input id="repoInput" type="text" placeholder="https://github.com/owner/repo" autocomplete="off" />
+      <div class="examples"><span>Try an example</span><button type="button" id="folder">Folder</button><button type="button" id="file">Single file</button><button type="button" id="multi">Multiple paths</button></div>
+      <details id="options">
+        <summary>Paths and branch</summary>
+        <div class="grid">
+          <label>Repository paths <small>One per line</small>
+            <textarea id="paths" placeholder="src/components&#10;README.md" rows="3" spellcheck="false"></textarea>
+          </label>
+          <label>Branch, tag or commit
+            <input id="ref" placeholder="From link or default branch" spellcheck="false">
+            <small>For branches with slashes, enter the full branch name.</small>
+          </label>
         </div>
-        <div class="input-group">
-          <label for="pathsInput">Directories (space separated)</label>
-          <input id="pathsInput" type="text" placeholder="src/assets src/components" autocomplete="off" />
-        </div>
-        <div class="row">
-          <div class="input-group col">
-            <label for="branchInput">Branch</label>
-            <input id="branchInput" type="text" placeholder="main" autocomplete="off" />
-          </div>
-          <div class="input-group col">
-            <label for="outputInput2">Output Dir</label>
-            <input id="outputInput2" type="text" placeholder="target-dir" autocomplete="off" />
-          </div>
-        </div>
+      </details>
+      <div class="notice"><span id="status" role="status" aria-live="polite"></span><button id="cancel" type="button" hidden>Cancel</button></div>
+      <section id="preview" hidden>
+        <div class="bar"><div><strong id="stats"></strong><a id="revision" target="_blank" rel="noreferrer"></a></div>
+          <button class="primary" id="save" type="button">Download ZIP</button></div>
+        <ul id="files" aria-label="Files included"></ul>
+      </section>
+    </form>
+    <p class="note">Public repositories only. Up to 500 files or 64 MiB. Your browser fetches files directly from GitHub.</p>
+    <details class="local" id="local">
+      <summary>Use the command line <span>Large or private repositories</span></summary>
+      <div class="grid">
+        <label>Result<select id="mode"><option value="get">Files only</option><option value="clone">Sparse working copy</option></select></label>
+        <label>Shell<select id="shell"><option value="sh">Bash / zsh</option><option value="pwsh">PowerShell</option></select></label>
+        <label>Output folder<input id="output" placeholder="Repository name" spellcheck="false"></label>
       </div>
-
-      <div class="result-area">
-        <div class="result-label">Generated Command</div>
-        <div class="command-box">
-          <pre id="commandOutput">gitsub clone ...</pre>
-          <button id="copyBtn" class="action-btn">
-            <span class="btn-text">Copy</span>
-          </button>
-        </div>
-        <div id="message" class="status-message"></div>
-      </div>
-    </div>
-
-    <div class="features-grid">
-      <div class="feature-card glass-panel">
-        <h3>⚡️ Blazing Fast</h3>
-        <p>Uses <code>git sparse-checkout</code> to fetch only the files you requested, saving time and bandwidth.</p>
-      </div>
-      <div class="feature-card glass-panel">
-        <h3>🎯 Precision</h3>
-        <p>Auto-detects repository root, branch, and target paths directly from standard GitHub URLs.</p>
-      </div>
-      <div class="feature-card glass-panel">
-        <h3>📂 Examples</h3>
-        <div class="chips">
-          <button class="chip" data-example="https://github.com/tensorflow/tensorflow/tree/master/tensorflow/core">
-            TensorFlow Core
-          </button>
-          <button class="chip" data-example="https://github.com/golang/go/tree/master/src/net/http">
-            Go Net/HTTP
-          </button>
-        </div>
-      </div>
-    </div>
+      <div class="term"><code id="command"></code><button type="button" id="copy" disabled>Copy</button></div>
+      <p><a href="https://github.com/Thankyou-Cheems/Gitsub#command-line">Install Gitsub</a> and use your local Git credentials. Sparse checkouts also include files at the root and in ancestor directories.</p>
+    </details>
   </main>
-
-  <footer class="footer">
-    <p>Designed for Gitsub.</p>
-  </footer>
-
-  <script src="app.js"></script>
+  <footer>Gitsub <span>Runs in your browser</span><a href="https://github.com/Thankyou-Cheems/Gitsub/issues">Report a problem ↗</a></footer>
 </body>
-
 </html>
