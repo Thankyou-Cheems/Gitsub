@@ -2,13 +2,19 @@
 
 [Open Gitsub](https://gitsub.ruikang.wang/) to download public GitHub files without installing anything. No account or API token is required.
 
-- **One file.** Paste a GitHub file link and choose **Download file**. The browser requests the file directly from GitHub's raw host.
-- **Several known files.** Enter `owner/repository`, open **Paths and branch**, list each file on a separate line and use **All paths are files? Download directly**. These two modes use no GitHub REST requests.
-- **Folders or mixed paths.** Paste a folder link, or enter the repository and list paths. Choose **Preview files**, check the selection and download the ZIP. GitHub's API resolves the selection to one commit. Gitsub checks each file against its Git object ID before saving.
+- **One file.** Paste a GitHub file link and choose **Download file**. Gitsub checks the ref first. If the API is busy or takes over five seconds, the browser can still fetch the file directly.
+- **Folders or multiple paths.** Paste a folder link, or enter `owner/repository`, open **Paths and branch** and list one path per line. Choose **Preview files**. GitHub resolves the branch or tag to a commit. The preview and download use that same commit even if the branch moves. Preview again to check for new commits.
+- **Skip the API.** For known files, use **All paths are files? Download directly**. This skips directory lookups and uses the specified ref or the default branch.
 
-When the [GitHub API is rate limited](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api), choose **List folders with jsDelivr** to stay in the browser. Only this action sends the public repository, ref and directory paths to [jsDelivr](https://github.com/jsdelivr/jsdelivr). It supplies names from cached directory listings, never executable code. All file contents still come from GitHub.
+### If GitHub limits your requests
 
-Direct file downloads and fallback listings lack Git object ID checks. A branch can move and a cached listing can omit recent changes. Use a full commit ID for a stable revision. The fallback treats entries as regular files and cannot preserve executable bits or resolve submodules. It supports up to 64 directory pages. For refs containing slashes, use a commit ID with the repository and paths. Always check that the preview includes the files you need.
+When [GitHub's API](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) returns a reset time before resolving the branch, choose **Retry GitHub at …** and leave the tab open. Gitsub tries once after that time. Editing the selection cancels the retry.
+
+To continue immediately, choose **List folders with jsDelivr**. Gitsub keeps any commit it already resolved. If you see **Need the newest files now?**, open the linked GitHub history and paste the first commit's link before listing. Gitsub extracts the ID from the link. Without a commit, cached listings may omit new files and the branch can move during a download.
+
+Only the listing button sends the public repository, revision and directory paths to [jsDelivr](https://github.com/jsdelivr/jsdelivr). The browser reads file names from the listing and downloads file contents from GitHub. No shared API key or Gitsub server handles requests.
+
+GitHub tree previews verify each downloaded file against its Git object ID. Direct downloads and jsDelivr listings lack those checks, even when pinned. The fallback supports up to 64 directory pages and treats entries as regular files. It cannot preserve executable bits or resolve submodules. For branches with slashes, use a pinned revision with the fallback.
 
 A ZIP keeps repository-relative paths. A single file downloads under its original name. Partial downloads never produce a ZIP.
 
