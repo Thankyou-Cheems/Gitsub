@@ -1,5 +1,5 @@
-import {direct, publicListing} from "./listing.js?v=c26135c";
-import {selection, command, plan, download, IndexUnavailable} from "./selection.js?v=c26135c";
+import {direct, publicListing, resolveFiles} from "./listing.js?v=ref-v1";
+import {selection, command, plan, download, commitId, pinnedRef, IndexUnavailable} from "./selection.js?v=ref-v1";
 import {zip} from "./zip.js";
 
 if (location.protocol === "http:" && location.hostname === "gitsub.ruikang.wang") {
@@ -10,7 +10,22 @@ const $ = id => document.getElementById(id);
 const selected = () => selection($("source").value, $("paths").value, $("ref").value);
 const size = bytes => bytes < 1024 ? bytes + " B" : bytes < 1048576
   ? (bytes / 1024).toFixed(1) + " KiB" : (bytes / 1048576).toFixed(1) + " MiB";
-let current, job;
+let current, job, backupSha, retryAt, retryTimer;
+
+function showBackup(e) {
+  const s = selected();
+  backupSha = e.sha || commitId(s.ref);
+  $("backup").hidden = false;
+  $("backupRepo").textContent = s.slug;
+  $("backupVersion").textContent = backupSha
+    ? "Using commit " + backupSha.slice(0, 9) + " for the listing and files."
+    : "The cached listing may miss recent changes.";
+  $("pin").hidden = !!backupSha;
+  $("history").href = "https://github.com/" + s.slug + "/commits/" + encodeURIComponent(s.ref || "HEAD") + "/";
+  retryAt = e.reset;
+  $("retry").hidden = !retryAt || !!backupSha;
+  if (retryAt) $("retry").textContent = "Retry GitHub at " + new Date(retryAt).toLocaleTimeString();
+}
 
 function message(text, error = false) {
   $("status").textContent = text;
@@ -34,6 +49,7 @@ function busy(active) {
 }
 
 function stop() {
+  clearTimeout(retryTimer);
   job?.abort();
   job = undefined;
   busy(false);
@@ -41,7 +57,9 @@ function stop() {
 
 function reset() {
   stop();
-  current = undefined;
+  current = backupSha = retryAt = undefined;
+  $("permalink").value = "";
+  $("pin").open = false;
   $("preview").hidden = true;
   $("backup").hidden = true;
   $("provenance").textContent = "";
@@ -69,8 +87,7 @@ async function task(work) {
       controller.abort();
       message(e instanceof TypeError ? "Could not reach the file source. Check your connection or try later." : e.message, true);
       if (e instanceof IndexUnavailable) {
-        $("backup").hidden = false;
-        $("backupRepo").textContent = selected().slug;
+        showBackup(e);
       }
     }
   } finally {
@@ -85,9 +102,10 @@ async function task(work) {
 function render(snapshot) {
   const {files, bytes, slug, sha} = snapshot;
   $("stats").textContent = files.length + (files.length === 1 ? " file" : " files") + (bytes == null ? "" : ", " + size(bytes));
-  $("provenance").textContent = sha ? "Verified against the selected commit on download."
-    : snapshot.source === "jsDelivr" ? "Cached listing from jsDelivr. Check the paths before downloading. Files come from GitHub and may have changed."
-    : "Direct from GitHub. No directory lookup or object ID check.";
+  const origin = snapshot.source === "jsDelivr" ? "Directory listing from jsDelivr." : "Direct from GitHub.";
+  $("provenance").textContent = !snapshot.source ? "Files will be verified against this commit on download."
+    : origin + (sha ? " Pinned to this commit." : " The latest commit could not be confirmed. Files may be cached or change between requests.")
+      + " No file ID checks.";
   $("revision").textContent = slug + " @ " + (sha ? sha.slice(0, 9) : snapshot.ref);
   $("revision").href = "https://github.com/" + slug + (sha ? "/commit/" + sha : "");
   $("files").replaceChildren(...files.map(file => {
@@ -103,15 +121,30 @@ function render(snapshot) {
 }
 
 function preview(source) {
+  let pin = source === "files" ? backupSha : undefined;
+  if (source === "backup") {
+    try { pin = backupSha || pinnedRef(selected().slug, $("permalink").value); }
+    catch (e) { message(e.message, true); return; }
+  }
   reset();
   task(async signal => {
     const s = selected();
     let result;
     if (s.kind === "blob" || source === "files") {
-      result = direct(s);
+      if (source === "files") result = direct(pin ? {...s, ref:pin} : s);
+      else {
+        message("Checking the latest commit on GitHub…");
+        result = await resolveFiles(s, signal);
+      }
     } else {
       message(source === "backup" ? "Reading public directories from jsDelivr…" : "Reading the file list from GitHub…");
-      result = await (source === "backup" ? publicListing : plan)(s, signal);
+      if (source === "backup") {
+        try { result = await publicListing(pin ? {...s, ref:pin} : s, signal); }
+        catch (e) {
+          if (!signal.aborted) showBackup({sha:pin});
+          throw e;
+        }
+      } else result = await plan(s, signal);
     }
     signal.throwIfAborted();
     result.single = result.files.length === 1 && result.files[0].path === s.paths[0] && s.paths.length === 1;
@@ -124,16 +157,24 @@ function preview(source) {
 
 $("tool").addEventListener("submit", event => {
   event.preventDefault();
+  if (document.activeElement === $("permalink")) return preview("backup");
   if (!/\/(tree|blob)\//.test($("source").value)) $("options").open = true;
   preview("github");
 });
 $("tryBackup").addEventListener("click", () => preview("backup"));
+$("retry").addEventListener("click", () => {
+  const delay = Math.max(0, retryAt - Date.now() + 1000);
+  $("backup").hidden = true;
+  busy(true);
+  message("Waiting to retry GitHub once at " + new Date(retryAt).toLocaleTimeString() + ". Keep this tab open.");
+  retryTimer = setTimeout(() => preview("github"), delay);
+});
 $("onlyFiles").addEventListener("click", () => preview("files"));
 $("save").addEventListener("click", () => task(signal => save(current, signal)));
 
 async function save(snapshot, signal) {
   if (!snapshot) return;
-  const progress = done => message((snapshot.sha ? "Verified " : "Fetched ") + done + " of " + snapshot.files.length + " files");
+  const progress = done => message((snapshot.source ? "Fetched " : "Verified ") + done + " of " + snapshot.files.length + " files");
   progress(0);
   const files = await download(snapshot, signal, progress);
   signal.throwIfAborted();

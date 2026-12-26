@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <title>Gitsub | Download a GitHub folder</title>
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=c26135c">
-  <script type="module" src="./app.js?v=c26135c"></script>
+  <link rel="stylesheet" href="./styles.css?v=ref-v1">
+  <script type="module" src="./app.js?v=ref-v1"></script>
 </head>
 <body>
   <header>
@@ -59,12 +59,20 @@
           </label>
         </div>
         <button type="button" id="onlyFiles">All paths are files? Download directly</button>
+        <small>Skips the API. Use Preview files to check the latest commit first.</small>
       </details>
       <div class="notice"><span id="status" role="status" aria-live="polite"></span><button id="cancel" type="button" hidden>Cancel</button></div>
       <section id="backup" hidden>
         <strong>Continue in your browser</strong>
-        <p>For public repositories only. This sends <b id="backupRepo"></b>, the ref and folder paths to jsDelivr for a cached listing. Files still come from GitHub.</p>
+        <p>For public repositories only. Listing folders sends <b id="backupRepo"></b>, the revision and folder paths to jsDelivr for a cached listing. Files still come from GitHub.</p>
+        <p id="backupVersion"></p>
+        <details id="pin">
+          <summary>Need the newest files now?</summary>
+          <p><a id="history" target="_blank" rel="noreferrer">Open GitHub history ↗</a> and copy the link to the first commit. Paste it here to pin the listing and files.</p>
+          <input id="permalink" aria-label="GitHub commit link" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/repo/commit/…">
+        </details>
         <button type="button" id="tryBackup" class="primary">List folders with jsDelivr</button>
+        <button type="button" id="retry" hidden></button>
       </section>
       <section id="preview" hidden>
         <div class="bar"><div><strong id="stats"></strong><a id="revision" target="_blank" rel="noreferrer"></a></div>

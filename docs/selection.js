@@ -71,34 +71,70 @@ export function archiveName(path, names) {
 
 export class IndexUnavailable extends Error {}
 
-async function request(url, signal) {
-  const r = await fetch(url, {signal, credentials:"omit", referrerPolicy:"no-referrer"});
-  if (r.status === 403 || r.status === 429) {
+export function commitId(ref) {
+  return /^[a-f0-9]{40}$/i.test(ref) ? ref.toLowerCase() : undefined;
+}
+
+export function pinnedRef(slug, value) {
+  const input = value.trim();
+  if (!input) return;
+  const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:commit|tree|blob)\/([a-f0-9]{40})(?:[/?#]|$)/i.exec(input);
+  if (match && match[1].toLowerCase() === slug.toLowerCase()) return commitId(match[2]);
+  return commitId(input) || error("Paste a commit link from " + slug + " or a full commit ID.");
+}
+
+async function request(url, signal, cache = "default") {
+  const r = await fetch(url, {signal, cache, credentials:"omit", referrerPolicy:"no-referrer"});
+  if (r.status === 403 || r.status === 429 || r.status >= 500) {
     if (url.startsWith("https://api.github.com/")) {
-      throw new IndexUnavailable("GitHub's API is unavailable or rate limited.");
+      const failure = new IndexUnavailable("GitHub's API is unavailable or rate limited.");
+      const reset = Number(r.headers.get("x-ratelimit-reset")) * 1000;
+      if (r.headers.get("x-ratelimit-remaining") === "0" && reset > Date.now() && reset < Date.now() + 3600000) {
+        failure.reset = reset;
+      }
+      throw failure;
     }
-    error("GitHub refused this file download. Try again later.");
+    error("GitHub could not serve this file. Try again later.");
   }
   if (r.status === 404 || r.status === 409 || r.status === 422) error("Repository or ref unavailable. For private repos use the local command. For a branch with slashes, enter its full name.");
   if (!r.ok) error("GitHub returned HTTP " + r.status + ". Try again or use the local command.");
   return r;
 }
 
+async function metadata(s, path, signal, cache) {
+  try {
+    const response = await request("https://api.github.com/repos/" + s.slug + path, signal, cache);
+    return await response.json();
+  } catch (e) {
+    if (e instanceof TypeError) throw new IndexUnavailable("Cannot reach the GitHub API.");
+    throw e;
+  }
+}
+
+export async function resolveCommit(s, signal) {
+  const sha = commitId(s.ref);
+  if (sha) return {sha, tree:sha};
+  const path = "/commits?per_page=1" + (s.ref ? "&sha=" + encodeURIComponent(s.ref) : "");
+  const [commit] = await metadata(s, path, signal, "no-store");
+  if (!commitId(commit?.sha) || !commit.commit?.tree?.sha) error("No commit found.");
+  return {sha:commit.sha, tree:commit.commit.tree.sha};
+}
+
 export async function plan(s, signal) {
-  const api = "https://api.github.com/repos/" + s.slug;
-  const json = async path => {
-    try { return await (await request(api + path, signal)).json(); }
-    catch (e) {
-      if (e instanceof TypeError) throw new IndexUnavailable("Cannot reach the GitHub API.");
-      throw e;
-    }
-  };
-  const [commit] = await json("/commits?per_page=1" + (s.ref ? "&sha=" + encodeURIComponent(s.ref) : ""));
-  if (!commit || !/^[a-f0-9]{40}$/.test(commit.sha)) error("No commit found.");
+  const commit = await resolveCommit(s, signal);
+  try {
+    return await listTree(s, commit, signal);
+  } catch (e) {
+    if (e instanceof IndexUnavailable) e.sha = commit.sha;
+    throw e;
+  }
+}
+
+async function listTree(s, commit, signal) {
   const cache = new Map();
   async function tree(id, recursive = false) {
     const path = "/git/trees/" + id + (recursive ? "?recursive=1" : "");
-    if (!cache.has(path)) cache.set(path, json(path));
+    if (!cache.has(path)) cache.set(path, metadata(s, path, signal));
     const data = await cache.get(path);
     if (data.truncated) throw new IndexUnavailable("GitHub truncated the file list.");
     return data.tree;
@@ -119,7 +155,7 @@ export async function plan(s, signal) {
   }
 
   for (const path of s.paths) {
-    let entry = {type:"tree", sha:commit.commit.tree.sha};
+    let entry = {type:"tree", sha:commit.tree};
     for (const part of path.split("/")) {
       const list = entry.type === "tree" ? await tree(entry.sha) : [];
       entry = list.find(item => item.path === part);
@@ -138,7 +174,7 @@ export async function plan(s, signal) {
 
 async function readFile(snapshot, file, signal, budget) {
   const url = "https://raw.githubusercontent.com/" + snapshot.slug + "/" + encodePath(snapshot.sha || snapshot.ref) + "/" + encodePath(file.path);
-  const response = await request(url, signal);
+  const response = await request(url, signal, snapshot.sha ? "default" : "no-store");
   const reader = response.body.getReader();
   const chunks = [];
   let offset = 0;

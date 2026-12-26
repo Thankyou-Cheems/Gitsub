@@ -81,3 +81,5 @@ footer span { margin-right:auto; padding-left:16px; border-left:1px solid var(--
 #backup p, #provenance { font-size:14px; margin:6px 0 14px; overflow-wrap:anywhere }
 #onlyFiles { display:block; margin-top:12px; text-decoration:underline; text-underline-offset:4px; text-align:left }
 #tryBackup { white-space:normal }
+#pin { margin-bottom:16px }
+#retry { margin:10px 12px; text-decoration:underline; text-underline-offset:4px }

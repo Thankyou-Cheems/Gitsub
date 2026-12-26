@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {direct, parseListing, publicListing} from "../docs/listing.js";
-import {selection, command, plan, download, limits, IndexUnavailable} from "../docs/selection.js";
+import {direct, parseListing, publicListing, resolveFiles} from "../docs/listing.js";
+import {selection, command, plan, download, pinnedRef, limits, IndexUnavailable} from "../docs/selection.js";
 import {zip} from "../docs/zip.js";
 import {createHash} from "node:crypto";
 
@@ -156,4 +156,76 @@ test("an interrupted response or unavailable file rejects the selection",async t
   t.mock.method(globalThis,"fetch", async url => url.endsWith("/a") ? new Response(body) :
     new Response(new ReadableStream({start(c){c.error(new Error("interrupted"));}})));
   await assert.rejects(download(spec,t.signal,()=>{}),/interrupted/);
+});
+
+test("a new selection refreshes the ref, an existing selection keeps its revision", async t => {
+  const next = "b".repeat(40);
+  const tips = [commit,next];
+  const raw = [];
+  t.mock.method(globalThis,"fetch",async (url,opts) => {
+    if (url.startsWith("https://api.github.com/")) {
+      assert.equal(opts.cache,"no-store");
+      assert.equal(new URL(url).searchParams.get("sha"),"feature/x");
+      return Response.json([{sha:tips.shift(),commit:{tree:{sha:"aaa"}}}]);
+    }
+    raw.push(url);
+    return new Response(body);
+  });
+  const s = selection("o/r","a\nb","feature/x");
+  const first = await resolveFiles(s,t.signal);
+  assert.equal((await resolveFiles(s,t.signal)).sha,next);
+  await download(first,t.signal,()=>{});
+  assert.deepEqual(raw, ["a","b"].map(name=>"https://raw.githubusercontent.com/o/r/"+commit+"/"+name));
+});
+
+test("GitHub tree rate limit keeps the commit for jsDelivr and raw files", async t => {
+  const prefix = "/gh/o/r@" + commit + "/";
+  const reset = Math.floor(Date.now()/1000)+120;
+  t.mock.method(globalThis,"fetch",async url=>{
+    if (url.endsWith("/commits?per_page=1")) return Response.json(responses["/commits?per_page=1&sha=dev"]);
+    if (url.endsWith("/git/trees/aaa")) return new Response("",{status:403,
+      headers:{"x-ratelimit-remaining":"0","x-ratelimit-reset":String(reset)}});
+    if (url === "https://cdn.jsdelivr.net"+prefix+"src/") {
+      return new Response(listing(prefix+"src/a"),{headers:{"content-type":"text/html"}});
+    }
+    assert.equal(url,"https://raw.githubusercontent.com/o/r/"+commit+"/src/a");
+    return new Response(body);
+  });
+  const s = selection("o/r","src");
+  const failure = await plan(s,t.signal).catch(e=>e);
+  assert.equal(failure.sha,commit);
+  assert.equal(failure.reset,reset*1000);
+  const result = await publicListing({...s,kind:"tree",ref:failure.sha},t.signal);
+  assert.equal(result.sha,commit);
+  await download(result,t.signal,()=>{});
+});
+
+test("existing commit links skip the lookup and cannot switch repositories",async t=>{
+  const id = pinnedRef("o/r",base+"/commit/"+commit+"?x");
+  assert.equal(id,commit);
+  assert.equal(pinnedRef("o/r",base+"/blob/"+commit+"/a#L3"),commit);
+  for (const value of [base+"/commit/"+commit+"0",base+"/commit/main","https://github.com/o/q/commit/"+commit,
+    base.replace("github.com","github.com.example")+"/commit/"+commit]) {
+    assert.throws(()=>pinnedRef("o/r",value));
+  }
+  const requests=mock(t,{["/git/trees/"+commit]:responses["/git/trees/aaa"]});
+  assert.equal((await resolveFiles(selection("o/r","a",id),t.signal)).sha,commit);
+  assert.equal(requests.length,0);
+  const result=await plan(selection("o/r","src",id),t.signal);
+  assert.equal(result.sha,commit);
+  assert.equal(requests.length,2);
+});
+
+test("rate limits leave direct file downloads available, cancellation stops them", async t => {
+  t.mock.method(globalThis,"fetch",async (url,opts)=>{
+    assert.equal(opts.cache,"no-store");
+    if (url.includes("api.github.com")) return new Response("",{status:429});
+    assert.equal(url,"https://raw.githubusercontent.com/o/r/HEAD/a");
+    return new Response(body);
+  });
+  const s=selection("o/r","a");
+  const result=await resolveFiles(s,t.signal);
+  assert.equal(result.sha,undefined);
+  await download(result,t.signal,()=>{});
+  await assert.rejects(resolveFiles(s,AbortSignal.abort()),{name:"AbortError"});
 });
