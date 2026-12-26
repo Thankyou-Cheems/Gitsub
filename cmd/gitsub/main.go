@@ -1,98 +1,85 @@
 package main
 
 import (
-	"flag"
 	"fmt"
-	"gitsub/pkg/gitsub"
 	"os"
+	"strings"
+
+	"github.com/Thankyou-Cheems/Gitsub/pkg/gitsub"
 )
 
+const usage = `Usage: gitsub get|clone [-b REF] [-o NEW_DIRECTORY] SOURCE [PATH...]
+
+  get     Save selected files and folders at their repository paths, without .git
+  clone   Keep a sparse Git working copy of selected directories
+  SOURCE  owner/repo, GitHub repository URL or a single tree/blob URL
+  -b, --branch  Branch, tag or full commit ID (default: URL ref or remote HEAD)
+  -o, --output  New output directory (default: repository name)
+  --            Treat all following arguments as paths, including leading dashes
+
+Examples:
+  gitsub get Thankyou-Cheems/Gitsub README.md pkg/gitsub
+  gitsub clone https://github.com/Thankyou-Cheems/Gitsub/tree/main/pkg
+`
+
+func parse(args []string) ([]string, string, string, error) {
+	var rest []string
+	var ref, out string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			rest = append(rest, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(a, "-") {
+			rest = append(rest, a)
+			continue
+		}
+		k, v, has := strings.Cut(a, "=")
+		var dst *string
+		switch k {
+		case "-b", "--branch":
+			dst = &ref
+		case "-o", "--output":
+			dst = &out
+		default:
+			return nil, "", "", fmt.Errorf("unknown option %q, use -- before paths starting with a dash", k)
+		}
+		if !has && i+1 < len(args) {
+			i++
+			v = args[i]
+		}
+		if v == "" || *dst != "" {
+			return nil, "", "", fmt.Errorf("provide one value for %s", k)
+		}
+		*dst = v
+	}
+	return rest, ref, out, nil
+}
+
+func run(args []string) error {
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" || (len(args) == 2 && (args[1] == "-h" || args[1] == "--help")) {
+		fmt.Print(usage)
+		return nil
+	}
+	mode := args[0]
+	if mode != "get" && mode != "clone" {
+		return fmt.Errorf("expected get or clone, see gitsub --help")
+	}
+	rest, ref, out, err := parse(args[1:])
+	if err != nil {
+		return err
+	}
+	s, err := gitsub.Parse(rest, ref)
+	if err != nil {
+		return err
+	}
+	return s.Save(out, mode == "clone")
+}
+
 func main() {
-	if len(os.Args) < 2 {
-		printUsage()
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "gitsub:", err)
 		os.Exit(1)
 	}
-
-	switch os.Args[1] {
-	case "clone":
-		if err := runClone(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-	default:
-		printUsage()
-		os.Exit(1)
-	}
-}
-
-func runClone(args []string) error {
-	fs := flag.NewFlagSet("clone", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-
-	branchShort := fs.String("b", "", "Branch name (default: main)")
-	branchLong := fs.String("branch", "", "Branch name (default: main)")
-	outputShort := fs.String("o", "", "Output directory (default: repo name)")
-	outputLong := fs.String("output", "", "Output directory (default: repo name)")
-
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-
-	rest := fs.Args()
-	if len(rest) < 1 {
-		printCloneUsage()
-		return fmt.Errorf("missing required arguments")
-	}
-
-	branch := firstNonEmpty(*branchShort, *branchLong)
-	output := firstNonEmpty(*outputShort, *outputLong)
-
-	if err := gitsub.CheckGitVersion(); err != nil {
-		return err
-	}
-
-	repoURL, directories, parsedBranch, ok := gitsub.ParseGitHubDirURL(rest)
-	if ok {
-		if branch == "" {
-			branch = parsedBranch
-		}
-	} else {
-		if len(rest) < 2 {
-			printCloneUsage()
-			return fmt.Errorf("missing required arguments")
-		}
-		repoURL = rest[0]
-		directories = rest[1:]
-	}
-
-	if err := gitsub.ValidateRepoURL(repoURL); err != nil {
-		return err
-	}
-
-	return gitsub.Clone(repoURL, directories, branch, output)
-}
-
-func printUsage() {
-	fmt.Println("Usage:")
-	fmt.Println("  gitsub clone <repo-url> <directory> [directory...]")
-	fmt.Println("")
-	fmt.Println("Example:")
-	fmt.Println("  gitsub clone https://github.com/tensorflow/tensorflow tensorflow/core")
-}
-
-func printCloneUsage() {
-	fmt.Println("Usage:")
-	fmt.Println("  gitsub clone <repo-url> <directory> [directory...]")
-	fmt.Println("Options:")
-	fmt.Println("  -b, --branch <branch>   Specify branch (default: main)")
-	fmt.Println("  -o, --output <path>     Output directory (default: repo name)")
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

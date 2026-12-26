@@ -3,103 +3,132 @@ package gitsub
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
 
 func Clone(repoURL string, directories []string, branch, output string) error {
-	if len(directories) == 0 {
-		return fmt.Errorf("no directories provided")
-	}
-
-	normalized, err := normalizeDirectories(directories)
+	s, err := Parse(append([]string{repoURL}, directories...), branch)
 	if err != nil {
 		return err
 	}
+	return s.Save(output, true)
+}
 
-	if output == "" {
-		output = extractRepoName(repoURL)
+func (s Selection) cloneArgs(dir string) []string {
+	args := []string{"clone", "--filter=blob:none", "--no-checkout", "--depth=1"}
+	if commitPattern.MatchString(s.Ref) {
+		args = append(args, "--revision="+s.Ref)
+	} else if s.Ref != "" {
+		args = append(args, "--branch="+s.Ref)
 	}
-	if output == "" {
-		return fmt.Errorf("unable to determine output directory")
+	return append(args, "--", s.Repo, dir)
+}
+
+func (s Selection) validateTree(data []byte, keepGit bool) error {
+	kinds := map[string]string{}
+	for _, line := range strings.Split(string(data), "\x00") {
+		meta, p, ok := strings.Cut(line, "\t")
+		if ok {
+			kinds[p] = strings.Split(meta, " ")[0]
+		}
 	}
-
-	if branch == "" {
-		branch = "main"
-	}
-
-	output = filepath.Clean(output)
-
-	if dirExists(output) {
-		return fmt.Errorf("output directory already exists: %s", output)
-	}
-
-	fmt.Printf("Cloning repository: %s\n", repoURL)
-	fmt.Printf("Output directory: %s\n", output)
-	fmt.Printf("Branch: %s\n", branch)
-
-	if err := RunGit("init", output); err != nil {
-		return err
-	}
-
-	if err := RunGitInDir(output, "remote", "add", "origin", repoURL); err != nil {
-		return err
-	}
-
-	if err := RunGitInDir(output, "config", "core.sparseCheckout", "true"); err != nil {
-		return err
-	}
-
-	args := append([]string{"sparse-checkout", "set", "--cone"}, normalized...)
-	if err := RunGitInDir(output, args...); err != nil {
-		return err
-	}
-
-	fmt.Println("Fetching required files...")
-	if err := RunGitInDir(output, "fetch", "--filter=blob:none", "--depth=1", "origin", branch); err != nil {
-		return err
+	for _, p := range s.Paths {
+		switch kinds[p] {
+		case "040000":
+			if s.File {
+				return fmt.Errorf("%q is a directory, use its tree link", p)
+			}
+		case "100644", "100755":
+			if keepGit {
+				return fmt.Errorf("%q is a file, use gitsub get or clone its parent directory", p)
+			}
+		case "":
+			return fmt.Errorf("path %q not found at HEAD, check the ref and use -b for branches containing slashes", p)
+		default:
+			return fmt.Errorf("%q is not a regular file or directory", p)
+		}
 	}
 
-	if err := RunGitInDir(output, "checkout", branch); err != nil {
-		return err
-	}
-
-	fmt.Println("Done.")
 	return nil
 }
 
-func extractRepoName(url string) string {
-	url = strings.TrimSuffix(url, ".git")
-	parts := strings.Split(url, "/")
-	if len(parts) == 0 {
-		return ""
+func fresh(p string) error {
+	if _, err := os.Lstat(p); !os.IsNotExist(err) {
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("output already exists: %s", p)
 	}
-	return parts[len(parts)-1]
+	return nil
 }
 
-func normalizeDirectories(directories []string) ([]string, error) {
-	seen := make(map[string]struct{})
-	normalized := make([]string, 0, len(directories))
-
-	for _, dir := range directories {
-		nd := NormalizePath(dir)
-		if nd == "" {
-			return nil, fmt.Errorf("invalid directory path: %q", dir)
-		}
-		if _, ok := seen[nd]; ok {
-			continue
-		}
-		seen[nd] = struct{}{}
-		normalized = append(normalized, nd)
-	}
-
-	return normalized, nil
-}
-
-func dirExists(path string) bool {
-	info, err := os.Stat(path)
+func (s Selection) Save(output string, keepGit bool) error {
+	checked, err := Parse(append([]string{s.Repo}, s.Paths...), s.Ref)
 	if err != nil {
-		return false
+		return err
 	}
-	return info.IsDir()
+	checked.File = s.File
+	s = checked
+	if keepGit && s.File {
+		return fmt.Errorf("use gitsub get for a file URL, or clone a directory")
+	}
+	if output == "" {
+		output = strings.TrimSuffix(path.Base(s.Repo), ".git")
+	}
+	output, err = filepath.Abs(output)
+	if err != nil {
+		return err
+	}
+	if err = fresh(output); err != nil {
+		return err
+	}
+	if err = CheckGitVersion(); err != nil {
+		return err
+	}
+	parent := filepath.Dir(output)
+	if err = os.MkdirAll(parent, 0755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(parent, ".gitsub-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	dir := filepath.Join(tmp, "repo")
+	if err = RunGit(s.cloneArgs(dir)...); err != nil {
+		return err
+	}
+	args := append([]string{"--literal-pathspecs", "ls-tree", "-rtz", "--full-tree", "HEAD", "--"}, s.Paths...)
+	data, err := git(dir, true, args...)
+	if err != nil {
+		return err
+	}
+	if err = s.validateTree(data, keepGit); err != nil {
+		return err
+	}
+	if keepGit {
+		args := append([]string{"sparse-checkout", "set", "--cone", "--"}, s.Paths...)
+		if err = RunGitInDir(dir, args...); err != nil {
+			return err
+		}
+		if err = RunGitInDir(dir, "checkout", "HEAD"); err != nil {
+			return err
+		}
+	} else {
+		stage := filepath.Join(tmp, "files")
+		if err = export(dir, stage, data); err != nil {
+			return err
+		}
+		dir = stage
+	}
+	if err = fresh(output); err != nil {
+		return err
+	}
+	if err = os.Rename(dir, output); err != nil {
+		return err
+	}
+	fmt.Println("Saved", output)
+	return nil
 }
