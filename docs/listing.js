@@ -1,4 +1,4 @@
-import {archiveName, limits} from "./selection.js";
+import {archiveName, limits} from "./selection.js?v=c26135c";
 
 const unsupported = "Cannot safely read this directory listing. Try GitHub again later.";
 const tooLarge = "Choose a smaller folder. The backup supports 64 directory pages and 500 files.";

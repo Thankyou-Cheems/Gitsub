@@ -1,5 +1,5 @@
-import {direct, publicListing} from "./listing.js";
-import {selection, command, plan, download, IndexUnavailable} from "./selection.js";
+import {direct, publicListing} from "./listing.js?v=c26135c";
+import {selection, command, plan, download, IndexUnavailable} from "./selection.js?v=c26135c";
 import {zip} from "./zip.js";
 
 if (location.protocol === "http:" && location.hostname === "gitsub.ruikang.wang") {
